@@ -15,8 +15,10 @@ The project aggregates measurements from multiple experiments, converts fiber le
   - Replication fork speed (kb/min)
   - Inter-origin distance (kb)
 - Automatic sample and ROI annotation
-- Mann–Whitney U statistical comparisons
-- Publication-quality boxplots with significance annotations
+- SuperPlots: fibers and means of replicates on one figure, with fold changes and confidence intervals
+- Test on the means of independent experiments, with Dunnett's (or Holm, Benjamini–Hochberg) correction
+- Mann–Whitney U tests on the fibers of one experiment, corrected for multiple comparisons
+- Publication-quality figures (editable PDF and 600 dpi PNG)
 - Export summary statistics to Excel
 
 ---
@@ -26,12 +28,20 @@ The project aggregates measurements from multiple experiments, converts fiber le
 ```
 DNA_fibers/
 │
-├── preprocess.py           # The Jython script to run inside ImageJ/FIJI for multichannel imgs preprocessing
-├── manual_measure.py       # The Jython script to run inside ImageJ/FIJI to generate measurements
-├── notebook_stats.ipynb    # Main analysis notebook
-├── utils.py                # Data loading and helper functions for notebook
-├── plotting.py             # Helper functions for notebook to make plots
-├── requirements
+├── FIJI/
+│   ├── preprocess.py              # Fiji script: split channels, enhance contrast
+│   ├── manual_measure.py          # Fiji script: measure a folder of images
+│   └── oneimage_measure.py        # Fiji script: measure one image
+├── notebooks/
+│   ├── superplots_mutants.ipynb   # MAIN RESULT: all experiments with ORC1 MGS mutants
+│   ├── superplots_aptamers.ipynb  # MAIN RESULT: all experiments with ORC1 aptamers
+│   ├── mutants.ipynb              # one experiment, full quality control
+│   ├── mutants_short.ipynb        # one experiment, short version
+│   ├── aptamers.ipynb             # one experiment, full quality control
+│   ├── utils.py                   # loading, processing, statistics
+│   └── plotting.py                # figures
+├── examples/
+├── requirements.txt
 └── README.md
 ```
 
@@ -44,7 +54,7 @@ Python 3.10+
 Required packages:
 
 ```bash
-pip install pandas numpy scipy matplotlib openpyxl
+pip install pandas numpy scipy matplotlib statsmodels openpyxl
 ```
 
 or
@@ -84,17 +94,14 @@ The example of appropriate CSV files see in the `examples` folder:
 
 ## Workflow
 
-1. Run `preprocess.py` script for Fiji/ImageJ to split channels and enhance the brightness/contrast.
-2. Run `manual_measure.py` script for Fiji/ImageJ to create the measurements of Inter-origin distance and fiber length.
-3. Set the *pixel size* and experimental parameters in `notebook_stats.ipynb`.
-4. Customize the parsing of *data* dataframe to create the *Sample* column.
-5. Run the notebook from top to bottom.
-5. The notebook will:
-   - load all measurements,
-   - calculate replication parameters,
-   - perform statistical analysis,
-   - generate figures,
-   - export tables.
+1. Run `preprocess.py` in Fiji/ImageJ to split channels and enhance the brightness/contrast.
+2. Run `manual_measure.py` in Fiji/ImageJ to measure inter-origin distances and fiber lengths. Measure the two tracks of a fiber one after the other: consecutive rows are paired.
+3. **One experiment:** copy `mutants.ipynb` or `aptamers.ipynb`, set the folders, the calibration and `SAMPLE_RULES` (file name → sample name), and run it from top to bottom.
+4. **Several experiments:** add one entry per independent experiment to `EXPERIMENTS` in a `superplots_*.ipynb` notebook and run it.
+
+### Which statistics to report
+
+Fibers of one experiment are not independent, so base conclusions on the means of replicates (`superplots_*.ipynb`, n = number of experiments). The Mann–Whitney tests on fibers describe one experiment. See Lord *et al.*, *J Cell Biol* 2020.
 
 ---
 
