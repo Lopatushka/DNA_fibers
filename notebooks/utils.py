@@ -368,6 +368,86 @@ def replicate_test(df, col, control_sample, sample_order=None, stat="mean",
     return table[[c for c in table if c != "Correction"] + ["Correction"]]
 
 
+def kruskal_test(df, col, sample_order=None, stat="mean"):
+    """Kruskal-Wallis test: does ANY sample differ? Run it before the pairwise tests.
+
+    The first row uses the replicate means (n = experiments), like the SuperPlot.
+    The other rows use the fibers inside each experiment (descriptive, like
+    `u_test_by_replicate`; they are not corrected for the number of experiments).
+
+    H, df, p-value : the test, corrected for ties
+    Method         : how the p-value was obtained. The usual chi-square approximation
+                     is wrong for very small groups (with 3 vs 3 replicates it gives
+                     0.0495 where the exact p is 0.10), so samples with fewer than 5
+                     values get a permutation p-value instead.
+    Epsilon2       : effect size H / (n - 1), from 0 (no difference) to 1
+    """
+    samples = list(sample_order) if sample_order is not None else sorted(df["Sample_name"].unique())
+    df = df[df["Sample_name"].isin(samples)].dropna(subset=[col])
+
+    def test(table, level, unit):
+        groups = [g[col].to_numpy(float) for _, g in table.groupby("Sample_name")]
+        n = sum(map(len, groups))
+        row = {"Test": "Kruskal–Wallis", "Level": level, "Unit": unit, "n_samples": len(groups), "n_values": n,
+               "H": np.nan, "df": len(groups) - 1, "p-value": np.nan, "Epsilon2": np.nan,
+               "Method": ""}
+        if len(groups) >= 2 and n > len(groups):     # one value per sample: no test possible
+            row["H"], row["p-value"] = stats.kruskal(*groups)
+            row["Epsilon2"] = row["H"] / (n - 1)
+            row["Method"] = "chi-square"
+            if min(map(len, groups)) < 5:
+                row["p-value"] = stats.permutation_test(
+                    groups, lambda *g, axis: stats.kruskal(*g, axis=axis).statistic,
+                    permutation_type="independent", alternative="greater", vectorized=True,
+                    n_resamples=19_999, batch=2_000, rng=np.random.default_rng(0)).pvalue
+                row["Method"] = "permutation"
+        return row
+
+    rows = [test(replicate_means(df, col, stat), "Means of replicates", "experiment")]
+    rows += [test(sub, replicate, "fiber") for replicate, sub in df.groupby("Replicate", sort=False)]
+    return pd.DataFrame(rows)
+
+
+def friedman_test(df, col, sample_order=None, stat="mean", n_resamples=99_999, seed=0):
+    """Friedman test on the means of replicates: does ANY sample differ?
+
+    The version of Kruskal-Wallis for matched experiments: the samples are ranked
+    inside each experiment, so shifts of a whole experiment don't matter. Only
+    experiments that contain every sample can be used; the others are left out.
+
+    Chi2, df, p-value : the test; the p-value comes from permuting the samples
+                        inside the experiments (valid for few experiments)
+    Kendall_W         : effect size, agreement of the ranking between experiments,
+                        from 0 (none) to 1 (same order in every experiment)
+    """
+    samples = list(sample_order) if sample_order is not None else sorted(df["Sample_name"].unique())
+    means = replicate_means(df[df["Sample_name"].isin(samples)].dropna(subset=[col]), col, stat)
+    wide = means.pivot(index="Replicate", columns="Sample_name", values=col).reindex(columns=samples)
+    incomplete = list(wide.index[wide.isna().any(axis=1)])
+    if incomplete:
+        print(f"Friedman test: {incomplete} left out, not all samples were measured there.")
+        wide = wide.drop(index=incomplete)
+
+    n, k = wide.shape
+    row = {"Test": "Friedman", "Level": "Means of replicates", "n_samples": k,
+           "n_experiments": n, "Chi2": np.nan, "df": k - 1, "p-value": np.nan,
+           "Kendall_W": np.nan, "Method": ""}
+    if n >= 2 and k >= 2:
+        ranks = stats.rankdata(wide.to_numpy(float), axis=1)
+        centre = n * (k + 1) / 2
+        # With fixed ranks inside the experiments, the statistic only depends on this sum
+        spread = np.sum((ranks.sum(axis=0) - centre) ** 2)
+        largest = n * np.sum((ranks - (k + 1) / 2) ** 2)      # spread if all experiments agree
+        rng = np.random.default_rng(seed)
+        sums = sum(rng.permuted(np.tile(r, (n_resamples, 1)), axis=1) for r in ranks)
+        extreme = np.sum(np.sum((sums - centre) ** 2, axis=1) >= spread - 1e-9)
+        row["Kendall_W"] = spread / largest
+        row["Chi2"] = n * (k - 1) * row["Kendall_W"]
+        row["p-value"] = (extreme + 1) / (n_resamples + 1)
+        row["Method"] = "permutation"
+    return pd.DataFrame([row])
+
+
 def check_design(df, control_sample=None, min_replicates=3):
     """Fibers per sample x experiment, with warnings about the design."""
     table = df.pivot_table(index="Sample_name", columns="Replicate", values="File",

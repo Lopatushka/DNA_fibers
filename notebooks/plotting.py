@@ -195,6 +195,20 @@ def _annotate(ax, table, sample_order, label, p_col, show_p):
     return 18 / height
 
 
+def _write_overall(ax, overall, offset):
+    """Name and p-value of the overall test (means of replicates) above the axis."""
+    if overall is None:
+        return
+    row = overall[overall["Level"] == "Means of replicates"].iloc[0]
+    if pd.isna(row["p-value"]):
+        return
+    text = format_p(row["p-value"])
+    ax.annotate(f"{row['Test']}, p {'' if text.startswith('<') else '= '}{text}", (0.5, 1),
+                xytext=(0, offset), xycoords="axes fraction", textcoords="offset points",
+                ha="center", va="bottom", fontsize=7.5,
+                color=INK if row["p-value"] < 0.05 else MUTED)
+
+
 def _format_x(ax, sample_order, sample_labels, counts=None, rotation=None):
     labels = [(sample_labels or {}).get(s, s) for s in sample_order]
     if counts is not None:
@@ -204,6 +218,11 @@ def _format_x(ax, sample_order, sample_labels, counts=None, rotation=None):
         plt.setp(ax.get_xticklabels(), rotation=rotation, ha="right", rotation_mode="anchor")
     ax.set_xlim(-0.6, len(sample_order) - 0.4)
     ax.tick_params(axis="x", length=0, pad=4)
+
+
+def _annotation_points(ax, fraction):
+    """Height used by `_annotate`, converted from axis fractions to points."""
+    return fraction * ax.get_window_extent().height / ax.figure.dpi * 72
 
 
 def _scale_note(n_beyond):
@@ -331,7 +350,7 @@ def _replicate_legend(target, styles, **kwargs):
     return target.legend(handles=handles, frameon=False, handletextpad=0.2, **kwargs)
 
 
-def superplot(data, var, sample_order, sample_labels=None, stats=None, stat="mean",
+def superplot(data, var, sample_order, sample_labels=None, stats=None, overall=None, stat="mean",
               error="sd", p_col="p_adj", show_p=False, connect=None, y_axis="", ylim=None,
               percentile=99, figsize=None, save_dir=None, save_name="", ext=("pdf", "png")):
     """SuperPlot: small dots = fibers, large symbols = replicate means.
@@ -340,6 +359,8 @@ def superplot(data, var, sample_order, sample_labels=None, stats=None, stat="mea
     bar = SD (error="sd") or SEM (error="sem") between experiments.
 
     stats   : table returned by `replicate_test`
+    overall : table returned by `friedman_test` or `kruskal_test`; its p-value for
+              the means of replicates is written above the plot
     stat    : "mean" or "median"; use the same value as in `replicate_test`
     connect : join the replicate means of an experiment (default: up to 4 samples)
     ylim, percentile, show_p, figsize : see `boxplot_with_statistics`
@@ -354,7 +375,8 @@ def superplot(data, var, sample_order, sample_labels=None, stats=None, stat="mea
         n_beyond = _draw_superplot(ax, data, var, sample_order, sample_labels, styles, stat,
                                    error, ylim, percentile, connect, y_axis)
         fig.tight_layout()
-        _annotate(ax, stats, sample_order, sample_labels, p_col, show_p)
+        used = _annotate(ax, stats, sample_order, sample_labels, p_col, show_p)
+        _write_overall(ax, overall, _annotation_points(ax, used) + 8)
         _replicate_legend(ax, styles, loc="upper left", bbox_to_anchor=(1, 1), title="Experiment")
         if n_beyond:
             ax.text(0, -0.12, _scale_note(n_beyond), transform=ax.transAxes, fontsize=6.5,
@@ -427,11 +449,15 @@ def effect_plot(data, var, table, sample_order, sample_labels=None, stat="mean",
     return fig, ax
 
 
-def superplot_with_effect(data, var, table, sample_order, sample_labels=None, stat="mean",
-                          error="sd", show_p=False, connect=None, y_axis="", ylim=None, xlim=None,
+def superplot_with_effect(data, var, table, sample_order, sample_labels=None, overall=None,
+                          stat="mean", error="sd", show_p=False, connect=None, y_axis="", ylim=None, xlim=None,
                           percentile=99, figsize=None, save_dir=None, save_name="",
                           ext=("pdf", "png")):
-    """Two-panel figure: A = `superplot`, B = `effect_plot` of the same test."""
+    """Two-panel figure: A = `superplot`, B = `effect_plot` of the same test.
+
+    overall : table returned by `friedman_test` or `kruskal_test` (optional), its
+              p-value is shown above panel A
+    """
     sample_order = list(sample_order)
     data = _check(data, var, sample_order, extra=("Replicate",))
     styles = _replicate_styles(data)
@@ -445,7 +471,8 @@ def superplot_with_effect(data, var, table, sample_order, sample_labels=None, st
                                    error, ylim, percentile, connect, y_axis)
         _draw_effects(bx, data, var, table, control, sample_order, sample_labels, styles, stat, xlim)
         fig.tight_layout(w_pad=2, rect=(0, 0.07, 0.96, 0.93))
-        _annotate(ax, table, sample_order, sample_labels, "p_adj", show_p)
+        used = _annotate(ax, table, sample_order, sample_labels, "p_adj", show_p)
+        _write_overall(ax, overall, _annotation_points(ax, used) + 8)
         for a, letter in ((ax, "A"), (bx, "B")):
             a.annotate(letter, (0, 1), xytext=(-30, 16), xycoords="axes fraction",
                        textcoords="offset points", fontsize=11, fontweight="bold")
